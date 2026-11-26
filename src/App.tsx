@@ -1,7 +1,5 @@
+import React, { useState, useMemo } from 'react';
 import AdminPanel from './components/AdminPanel';
-import SupabaseConfig from './components/SupabaseConfig';
-import { configureSupabase, supabase } from './lib/supabase';
-import React, { useState } from 'react';
 import Layout from './components/Layout';
 import ScheduleCard from './components/ScheduleCard';
 import EventsSection from './components/EventsSection';
@@ -12,12 +10,15 @@ import {
   ChevronRight,
   ExternalLink,
   Bell,
-  FileText,
   ChevronDown,
   ChevronUp,
   Users,
   Calendar,
   Award,
+  Search,
+  Download,
+  CheckCircle2,
+  Clock,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import { cn } from './lib/utils';
@@ -26,6 +27,7 @@ import {
   DEFAULT_COMMITTEES,
   DEFAULT_SCHEDULE,
   DEFAULT_NOTICES,
+  DEFAULT_MATRIX_ROWS,
   HARDCODED_CATEGORIES,
   COMMITTEE_FALLBACK_IMAGES,
   CONFERENCE_PILLARS,
@@ -34,8 +36,6 @@ import {
 } from './constants/hardcodedData';
 
 export default function App() {
-  if (!supabase) return <SupabaseConfig onConfigured={configureSupabase} />;
-
   const [activeTab, setActiveTab] = useState('home');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [scheduleDayFilter, setScheduleDayFilter] = useState<'all' | 'Day 1' | 'Day 2'>('all');
@@ -43,12 +43,15 @@ export default function App() {
   const [noticePriority, setNoticePriority] = useState<'all' | 'low' | 'medium' | 'high'>('all');
   const [expandedNoticeId, setExpandedNoticeId] = useState<number | null>(null);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [matrixSearch, setMatrixSearch] = useState('');
+  const [matrixCommitteeFilter, setMatrixCommitteeFilter] = useState<string>('all');
 
   const {
     sessions,
     schedule,
     settings,
     categories,
+    gallery,
     notices,
     culturalResults,
     members,
@@ -57,9 +60,14 @@ export default function App() {
     loading,
     error,
     refresh,
+    addRecord,
+    updateRecord,
+    deleteRecord,
+    upsertSetting,
+    resetDemoData,
   } = useHarmoniaMUNData();
 
-  const displayCommittees = React.useMemo(() => {
+  const displayCommittees = useMemo(() => {
     const base = categories.length > 0 ? categories : DEFAULT_COMMITTEES;
     return base.map((cat) => {
       const slugKey = (cat.slug || cat.id || '').toLowerCase();
@@ -76,33 +84,81 @@ export default function App() {
     });
   }, [categories]);
 
-  const displaySchedule = React.useMemo(
+  const displaySchedule = useMemo(
     () => (schedule.length > 0 ? schedule : DEFAULT_SCHEDULE),
     [schedule]
   );
 
-  const displayNotices = React.useMemo(
+  const displayNotices = useMemo(
     () => (notices.length > 0 ? notices : DEFAULT_NOTICES),
     [notices]
   );
 
-  const filteredSchedule = React.useMemo(() => {
+  const filteredSchedule = useMemo(() => {
     if (scheduleDayFilter === 'all') return displaySchedule;
     return displaySchedule.filter((item) =>
       (item.day_label || '').toLowerCase().includes(scheduleDayFilter.toLowerCase())
     );
   }, [displaySchedule, scheduleDayFilter]);
 
-  const filteredMembers = React.useMemo(() => {
+  const filteredMembers = useMemo(() => {
     if (teamFilter === 'All') return members;
     return members.filter((m) => m.category === teamFilter);
   }, [members, teamFilter]);
+
+  const filteredMatrixRows = useMemo(() => {
+    const q = matrixSearch.trim().toLowerCase();
+    return DEFAULT_MATRIX_ROWS.filter((row) => {
+      const matchesCommittee =
+        matrixCommitteeFilter === 'all' || row.committeeId === matrixCommitteeFilter;
+      const matchesQuery =
+        !q ||
+        row.portfolio.toLowerCase().includes(q) ||
+        row.delegateName.toLowerCase().includes(q) ||
+        row.school.toLowerCase().includes(q) ||
+        row.committeeName.toLowerCase().includes(q);
+      return matchesCommittee && matchesQuery;
+    });
+  }, [matrixSearch, matrixCommitteeFilter]);
 
   const handleTabChange = (tab: string) => {
     if (tab !== 'events') {
       setSelectedCategory(null);
     }
     setActiveTab(tab);
+  };
+
+  const handleDownloadMatrixCsv = () => {
+    const headers = [
+      'Committee',
+      'Country / Portfolio',
+      'Delegate Name',
+      'School',
+      'Room',
+      'Allocation Status',
+      'Position Paper',
+    ];
+    const rows = filteredMatrixRows.map((r) => [
+      r.committeeName,
+      r.portfolio,
+      r.delegateName,
+      r.school,
+      r.room,
+      r.allocationStatus,
+      r.positionPaperStatus,
+    ]);
+    const csvContent = [headers, ...rows]
+      .map((line) => line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'harmonia-mun-2026-matrix.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   if (loading) {
@@ -179,14 +235,18 @@ export default function App() {
             schedule={schedule}
             categories={categories}
             notices={notices}
-            gallery={[]}
+            gallery={gallery}
             culturalResults={culturalResults}
             members={members}
             sponsors={sponsors}
             profile={profile}
             settings={settings}
-            refresh={refresh}
             onBack={() => setActiveTab('home')}
+            addRecord={addRecord}
+            updateRecord={updateRecord}
+            deleteRecord={deleteRecord}
+            upsertSetting={upsertSetting}
+            resetDemoData={resetDemoData}
           />
         );
 
@@ -299,7 +359,7 @@ export default function App() {
                     <div className="grid grid-cols-2 gap-4">
                       {[
                         { val: String(displayCommittees.length), label: 'Active Councils' },
-                        { val: '12', label: 'Debate Sessions' },
+                        { val: String(sessions.length || 12), label: 'Debate Sessions' },
                         { val: '250+', label: 'Expected Delegates' },
                         { val: '18+', label: 'Participating Schools' },
                       ].map((stat, i) => (
@@ -364,7 +424,7 @@ export default function App() {
                                     : 'text-white/40'
                               )}
                             >
-                              {item.status}
+                              {item.status === 'live' ? 'Live Now' : item.status}
                             </div>
                           </div>
                         </div>
@@ -434,7 +494,7 @@ export default function App() {
                     <h2 className="text-5xl md:text-6xl mb-4 text-white">The Arena of Diplomacy</h2>
                     <p className="text-muted max-w-xl">
                       From security crises to human rights and fiscal reform, explore each council’s
-                      mandate, agenda, and background guide.
+                      mandate, agenda, and background briefing.
                     </p>
                   </div>
                   <button
@@ -563,7 +623,7 @@ export default function App() {
                     </div>
 
                     {members.length > 0 && (
-                      <div className="flex items-center gap-1.5 bg-white/5 p-1 border border-border rounded-xl self-start md:self-auto">
+                      <div className="flex items-center flex-wrap gap-1.5 bg-white/5 p-1 border border-border rounded-xl self-start md:self-auto">
                         {(['All', 'Secretariat', 'EB', 'OC'] as const).map((cat) => (
                           <button
                             key={cat}
@@ -628,7 +688,7 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Delegate Awards / Rankings (when populated) */}
+                {/* Delegate Awards / Rankings */}
                 {culturalResults.length > 0 && (
                   <div className="pt-12 border-t border-border">
                     <div className="mb-10">
@@ -656,12 +716,12 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Sponsors (when populated) */}
+                {/* Sponsors */}
                 {sponsors.length > 0 && (
                   <div className="pt-12 border-t border-border">
                     <p className="sec-label">Conference Partners</p>
                     <h3 className="text-3xl font-display text-white mb-8">Supported By</h3>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-6">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6">
                       {sponsors.map((sp) => (
                         <div
                           key={sp.id}
@@ -900,18 +960,26 @@ export default function App() {
 
       case 'spreadsheet': {
         const spreadsheetUrl = settings['spreadsheet_url'];
+        const verifiedPapers = DEFAULT_MATRIX_ROWS.filter(
+          (r) => r.positionPaperStatus === 'Verified'
+        ).length;
+        const confirmedAllotments = DEFAULT_MATRIX_ROWS.filter(
+          (r) => r.allocationStatus === 'Confirmed'
+        ).length;
+        const uniqueSchools = new Set(DEFAULT_MATRIX_ROWS.map((r) => r.school)).size;
+
         return (
-          <div className="max-w-7xl mx-auto px-6 py-20">
-            <div className="mb-14 flex flex-col md:flex-row md:items-end justify-between gap-8">
+          <div className="max-w-7xl mx-auto px-6 py-20 space-y-10">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-8">
               <div>
                 <p className="sec-label">Allotments & Records</p>
                 <h2 className="text-5xl md:text-7xl text-white">Delegate Matrix & Sheet</h2>
                 <p className="text-muted mt-4 max-w-xl">
-                  Live country matrices, portfolio allotments, and position paper submission status
-                  via Google Sheets.
+                  Country matrices, portfolio allotments, council room assignments, and position
+                  paper verification status.
                 </p>
               </div>
-              {spreadsheetUrl && (
+              {spreadsheetUrl ? (
                 <a
                   href={spreadsheetUrl}
                   target="_blank"
@@ -921,31 +989,155 @@ export default function App() {
                   <ExternalLink size={18} />
                   Open Full Sheet
                 </a>
+              ) : (
+                <button
+                  onClick={handleDownloadMatrixCsv}
+                  className="btn-primary flex items-center gap-2.5 whitespace-nowrap shrink-0 self-start md:self-auto"
+                >
+                  <Download size={16} />
+                  Export CSV Matrix
+                </button>
               )}
             </div>
 
-            <div className="card-glass h-[760px] overflow-hidden shadow-2xl relative">
-              {spreadsheetUrl ? (
+            {spreadsheetUrl ? (
+              <div className="card-glass h-[760px] overflow-hidden shadow-2xl relative">
                 <iframe
                   src={getEmbedUrl(spreadsheetUrl)}
                   className="w-full h-full border-none"
                   title="Delegate Country Matrix Spreadsheet"
                 />
-              ) : (
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 gap-4">
-                  <FileText size={56} className="text-accent/40" />
-                  <h3 className="text-3xl font-display text-white">Matrix Sheet Pending Link</h3>
-                  <p className="text-sm text-muted max-w-md leading-relaxed">
-                    The Secretariat can attach the published Google Sheets allotment matrix inside
-                    Admin Settings (`spreadsheet_url`). Meanwhile, explore all councils and
-                    mandates below.
-                  </p>
-                  <button onClick={() => setActiveTab('events')} className="btn-primary mt-2">
-                    Browse Committees
-                  </button>
+              </div>
+            ) : (
+              <>
+                {/* Summary Strip */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                  {[
+                    { label: 'Listed Portfolios', value: String(DEFAULT_MATRIX_ROWS.length) },
+                    { label: 'Confirmed Seats', value: String(confirmedAllotments) },
+                    { label: 'Papers Verified', value: String(verifiedPapers) },
+                    { label: 'Schools Represented', value: String(uniqueSchools) },
+                  ].map((stat) => (
+                    <div key={stat.label} className="card-glass p-6">
+                      <div className="font-display text-4xl text-accent tabular-nums">
+                        {stat.value}
+                      </div>
+                      <div className="font-ui text-[11px] font-bold uppercase tracking-widest text-muted mt-1">
+                        {stat.label}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              )}
-            </div>
+
+                {/* Search & Committee Filters */}
+                <div className="card-glass p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="relative flex-1 max-w-md">
+                    <Search
+                      size={16}
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted"
+                    />
+                    <input
+                      type="text"
+                      value={matrixSearch}
+                      onChange={(e) => setMatrixSearch(e.target.value)}
+                      placeholder="Search country, delegate, or school..."
+                      className="form-input pl-10"
+                    />
+                  </div>
+
+                  <div className="flex items-center flex-wrap gap-1.5">
+                    <button
+                      onClick={() => setMatrixCommitteeFilter('all')}
+                      className={cn(
+                        'px-3.5 py-2 rounded-lg font-ui text-[11px] font-bold uppercase tracking-widest transition-colors cursor-pointer',
+                        matrixCommitteeFilter === 'all'
+                          ? 'bg-accent text-bg'
+                          : 'bg-white/5 text-muted hover:text-white'
+                      )}
+                    >
+                      All Councils
+                    </button>
+                    {displayCommittees.map((c) => (
+                      <button
+                        key={c.id}
+                        onClick={() => setMatrixCommitteeFilter(c.id)}
+                        className={cn(
+                          'px-3.5 py-2 rounded-lg font-ui text-[11px] font-bold uppercase tracking-widest transition-colors cursor-pointer',
+                          matrixCommitteeFilter === c.id
+                            ? 'bg-accent text-bg'
+                            : 'bg-white/5 text-muted hover:text-white'
+                        )}
+                      >
+                        {c.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Matrix Table */}
+                <div className="card-glass overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-border bg-white/[0.03] font-ui text-[11px] font-bold uppercase tracking-widest text-accent">
+                          <th className="py-4 px-6">Council</th>
+                          <th className="py-4 px-6">Country / Portfolio</th>
+                          <th className="py-4 px-6">Delegate</th>
+                          <th className="py-4 px-6">School</th>
+                          <th className="py-4 px-6">Chamber</th>
+                          <th className="py-4 px-6">Position Paper</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border text-sm">
+                        {filteredMatrixRows.map((row) => (
+                          <tr
+                            key={row.id}
+                            className="hover:bg-white/[0.025] transition-colors"
+                          >
+                            <td className="py-4 px-6 font-ui text-xs font-bold uppercase tracking-wider text-accent whitespace-nowrap">
+                              {row.committeeName}
+                            </td>
+                            <td className="py-4 px-6 font-semibold text-white">
+                              {row.portfolio}
+                            </td>
+                            <td className="py-4 px-6 text-white/85">{row.delegateName}</td>
+                            <td className="py-4 px-6 text-muted">{row.school}</td>
+                            <td className="py-4 px-6 text-xs text-muted whitespace-nowrap">
+                              {row.room}
+                            </td>
+                            <td className="py-4 px-6 whitespace-nowrap">
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1.5 font-ui text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-lg',
+                                  row.positionPaperStatus === 'Verified'
+                                    ? 'bg-success/15 text-success'
+                                    : row.positionPaperStatus === 'Submitted'
+                                      ? 'bg-accent/15 text-accent'
+                                      : 'bg-white/10 text-muted'
+                                )}
+                              >
+                                {row.positionPaperStatus === 'Verified' ? (
+                                  <CheckCircle2 size={12} />
+                                ) : (
+                                  <Clock size={12} />
+                                )}
+                                {row.positionPaperStatus}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {filteredMatrixRows.length === 0 && (
+                    <div className="py-16 text-center text-muted text-sm">
+                      No delegate allocations match your current filter.
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         );
       }

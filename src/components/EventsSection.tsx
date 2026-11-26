@@ -9,12 +9,16 @@ import {
   Scale,
   Clock,
   MapPin,
+  Trophy,
+  CheckCircle2,
+  UserCheck,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import {
   DEFAULT_COMMITTEES,
   HARDCODED_CATEGORIES,
   COMMITTEE_FALLBACK_IMAGES,
+  COMMITTEE_BRIEFS,
   RULES_OF_PROCEDURE,
 } from '../constants/hardcodedData';
 
@@ -49,7 +53,10 @@ export default function EventsSection({
       const fallbackImg = COMMITTEE_FALLBACK_IMAGES[slugKey];
       return {
         ...cat,
-        description: cat.description || enrichment?.description || 'Detailed council mandate and agenda briefing for Harmonia MUN 2026.',
+        description:
+          cat.description ||
+          enrichment?.description ||
+          'Detailed council mandate and agenda briefing for Harmonia MUN 2026.',
         image_url: cat.image_url || enrichment?.image_url || fallbackImg || null,
       };
     });
@@ -57,6 +64,8 @@ export default function EventsSection({
 
   const expandedCategory = displayCommittees.find((c) => c.id === expandedId);
   const expandedSessions = expandedId ? matches.filter((m) => m.committee_id === expandedId) : [];
+  const expandedSlug = (expandedCategory?.slug || expandedCategory?.id || '').toLowerCase();
+  const expandedBrief = COMMITTEE_BRIEFS[expandedSlug];
 
   const closeModal = () => {
     setExpandedId(null);
@@ -74,6 +83,7 @@ export default function EventsSection({
 
   const renderEventCard = (cat: Committee) => {
     const catSessions = matches.filter((m) => m.committee_id === cat.id);
+    const brief = COMMITTEE_BRIEFS[(cat.slug || cat.id || '').toLowerCase()];
 
     return (
       <div
@@ -104,7 +114,7 @@ export default function EventsSection({
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/35 to-transparent" />
           <div className="absolute bottom-4 left-6 right-6 flex items-center justify-between text-[11px] font-ui font-bold uppercase tracking-widest text-white/80">
-            <span className="text-accent">Council</span>
+            <span className="text-accent">{brief ? brief.difficulty : 'Council'}</span>
             <span className="tabular-nums">
               {catSessions.length > 0 ? `${catSessions.length} Sessions` : '2-Day Mandate'}
             </span>
@@ -178,12 +188,51 @@ export default function EventsSection({
                     <Info size={18} className="text-accent" />
                     Mandate & Agenda Overview
                   </h4>
-                  <div className="bg-white/[0.04] border border-border rounded-2xl p-6 md:p-8">
+                  <div className="bg-white/[0.04] border border-border rounded-2xl p-6 md:p-8 space-y-4">
                     <p className="text-base text-text/85 leading-relaxed whitespace-pre-line">
                       {expandedCategory.description}
                     </p>
+                    {expandedBrief && (
+                      <div className="pt-4 border-t border-border grid sm:grid-cols-2 gap-4 text-sm">
+                        <div className="flex items-center gap-2.5 text-white/80">
+                          <UserCheck size={16} className="text-accent shrink-0" />
+                          <span>{expandedBrief.chair}</span>
+                        </div>
+                        <div className="flex items-center gap-2.5 text-white/80">
+                          <Scale size={16} className="text-accent shrink-0" />
+                          <span>
+                            {expandedBrief.portfolioCount} Portfolios · {expandedBrief.difficulty}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
+
+                {expandedBrief && (
+                  <div className="space-y-4">
+                    <h4 className="text-xl font-display uppercase tracking-widest flex items-center gap-2.5 text-white">
+                      <BookOpen size={18} className="text-accent" />
+                      Study Brief & Core Sub-Topics
+                    </h4>
+                    <div className="bg-white/[0.03] border border-border rounded-2xl p-6 space-y-4">
+                      <ul className="space-y-2.5">
+                        {expandedBrief.keyTopics.map((topic, idx) => (
+                          <li key={idx} className="flex items-start gap-3 text-sm text-white/85">
+                            <CheckCircle2 size={16} className="text-accent shrink-0 mt-0.5" />
+                            <span>{topic}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="text-xs text-muted leading-relaxed pt-3 border-t border-border">
+                        <strong className="text-accent uppercase tracking-wider font-ui mr-2">
+                          Dais Note:
+                        </strong>
+                        {expandedBrief.daisNote}
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {expandedSessions.length > 0 && (
                   <div className="space-y-4">
@@ -195,29 +244,42 @@ export default function EventsSection({
                       {expandedSessions.map((sess) => (
                         <div
                           key={sess.id}
-                          className="bg-white/[0.03] border border-border rounded-2xl p-5 flex items-center justify-between gap-4"
+                          className="bg-white/[0.03] border border-border rounded-2xl p-5 space-y-3"
                         >
-                          <div>
-                            <div className="font-display text-xl text-white">
-                              Session {sess.session_no}
+                          <div className="flex items-center justify-between gap-4">
+                            <div>
+                              <div className="font-display text-xl text-white">
+                                Session {sess.session_no}
+                              </div>
+                              {sess.session_time && (
+                                <div className="font-ui text-[10px] font-bold uppercase tracking-widest text-muted mt-0.5">
+                                  {sess.session_time}
+                                </div>
+                              )}
                             </div>
-                            <div className="flex items-center gap-2 text-xs text-muted mt-1">
-                              <MapPin size={13} className="text-accent" />
-                              <span>{sess.venue || 'Council Chamber'}</span>
-                            </div>
+                            <span
+                              className={cn(
+                                'font-ui text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-lg',
+                                sess.status === 'live'
+                                  ? 'bg-danger/20 text-danger'
+                                  : sess.status === 'completed'
+                                    ? 'bg-success/15 text-success'
+                                    : 'bg-white/10 text-accent'
+                              )}
+                            >
+                              {sess.status === 'live' ? 'Live Now' : sess.status}
+                            </span>
                           </div>
-                          <span
-                            className={cn(
-                              'font-ui text-[10px] font-bold uppercase tracking-widest',
-                              sess.status === 'live'
-                                ? 'text-danger'
-                                : sess.status === 'completed'
-                                  ? 'text-success'
-                                  : 'text-accent'
-                            )}
-                          >
-                            {sess.status}
-                          </span>
+                          <div className="flex items-center gap-2 text-xs text-muted">
+                            <MapPin size={13} className="text-accent shrink-0" />
+                            <span>{sess.venue || 'Council Chamber'}</span>
+                          </div>
+                          {sess.outstanding_delegate && (
+                            <div className="flex items-center gap-2 text-xs text-accent pt-2 border-t border-border">
+                              <Trophy size={13} className="shrink-0" />
+                              <span>Session Commendation: {sess.outstanding_delegate}</span>
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -272,7 +334,7 @@ export default function EventsSection({
             <p className="sec-label">Committee Hall</p>
             <h2 className="text-5xl md:text-7xl tracking-tight text-white">The Councils</h2>
             <p className="text-muted mt-4 text-base md:text-lg max-w-2xl">
-              Explore the six specialized organs convening at Harmonia MUN 2026. Select any council to review its agenda, session status, and background guide.
+              Explore the six specialized organs convening at Harmonia MUN 2026. Select any council to review its agenda, session status, and background briefing.
             </p>
           </div>
           <button
